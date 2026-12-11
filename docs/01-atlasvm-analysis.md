@@ -98,6 +98,67 @@ strings atlas_qemu-launcher | grep -E "qemu|execv|TARGET"
 
 ---
 
+## 3.5 QEMU 二进制实测：TCG 调优开关全都在
+
+从 `atlas_qemu-system-x86_64` 的字符串里直接确认可用的 TCG 相关开关：
+
+| 开关 | 是否支持 | 证据 |
+|---|---|---|
+| `tb-size` | ✅ | 字符串 `tb-size` 存在 |
+| `split-wx` | ✅ | 字符串 `split-wx` 存在 |
+| `one-insn-per-tb` | ✅ | 字符串 `one-insn-per-tb` 存在 |
+| `thread=multi`（MTTCG） | ✅ | `thread=single\|multi (enable multi-threaded TCG)` |
+| `-accel tcg` | ✅ | 字符串 `accel` + `tcg-accel-ops-mttcg.c` |
+
+MTTCG 的完整实现也在：
+
+```
+../../qemu/accel/tcg/tcg-accel-ops-mttcg.c
+mttcg_cpu_thread_fn
+```
+
+以及两条已知限制的报错文本：
+
+```
+No MTTCG when icount is enabled
+Guest not yet converted to MTTCG - you may get unexpected results
+```
+
+**第一条很重要**：`-icount` 和 `thread=multi` **互斥**。调优时不能同时开。
+
+### x86 CPU 型号
+
+二进制里带完整型号列表：
+
+```
+qemu64  Nehalem  Haswell  Skylake-Client  Skylake-Server
+Cascadelake-Server  Cascadelake-Server-Xeon-Gold-6252
+Skylake-Server-Xeon-Gold-6132
+```
+
+说明它至少支持到 Cascade Lake。TCG 下用哪个型号最快需要实测
+（见 [`02-tcg-tuning.md`](02-tcg-tuning.md) §3.3）。
+
+### launcher 的两个环境改动
+
+`qemu-launcher` 的字符串里能看到：
+
+```
+--library-path
+/proc/sys/vm/overcommit_memory
+/proc/meminfo
+```
+
+说明它在 exec QEMU 之前会：
+
+1. 用 `--library-path` 指定自带的 `.so`（对应 `lib/` 目录里那堆库）
+2. 读 `/proc/meminfo` 决定内存参数
+3. 可能写 `/proc/sys/vm/overcommit_memory`（需要 root；或者只读判断）
+
+第 3 点值得注意 —— TCG 下 guest 内存 + TB 缓存 + GPU buffer 容易触发 overcommit 限制。
+
+---
+
 ## 4. 能抄的部分
 
 1. **打包形态**：APK 壳 + assets 里一个 zip，首启解压到私有目录。
