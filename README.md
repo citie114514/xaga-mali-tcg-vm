@@ -90,11 +90,45 @@ GPU 这一段与 KVM 路线**完全共用**，实现和踩坑记录都在
 
 ```
 docs/
-├── 01-atlasvm-analysis.md    AtlasVM APK 逆向结论
+├── 01-atlasvm-analysis.md    AtlasVM APK 逆向结论（含完整启动命令）
 ├── 02-tcg-tuning.md          TCG 性能调优清单与实测记录
 ├── 03-gpu-path.md            GPU 链路（复用 xaga 的 venus + dma_heap 栈）
 └── 04-status.md              进度与待办（诚实版）
+
+scripts/
+└── atlasvm-baseline.sh       复现 AtlasVM 的 TCG 参数作为调优基线
 ```
+
+---
+
+## 已还原的 AtlasVM 启动命令
+
+从 APK 的 `classes3.dex` 里挖出来的完整参数（**这是目前最硬的参考**）：
+
+```
+-name    AtlasVM-QEMU
+-machine asus-z170-a,vmport=on,usb=on
+-device  host-battery
+-cpu     Skylake-Client
+-m       1024
+-smp     6,cores=6,threads=1,sockets=1
+-accel   tcg,thread=multi,split-wx=off,tlb-initial-entries=1024
+-vga     none
+-device  nvidia-gtx-1060,vgamem_mb=128,dxvk=on
+```
+
+三个值得注意的选择：
+
+| 项 | AtlasVM 的选择 | 含义 |
+|---|---|---|
+| `split-wx` | **off** | 不分离可写/可执行页，性能取向 |
+| `tlb-initial-entries` | **1024** | 地址翻译缓存加大 |
+| `-cpu` | **Skylake-Client** | 不用 `max`、不用 `qemu64`，选具体型号 |
+
+`asus-z170-a` 和 `nvidia-gtx-1060` 是 AtlasVM 自造的 QEMU 设备名，
+标准 QEMU 不认 —— 复现时换成标准设备（见 `scripts/atlasvm-baseline.sh`）。
+
+完整解读见 [`docs/01-atlasvm-analysis.md`](docs/01-atlasvm-analysis.md) §3.4。
 
 ---
 
