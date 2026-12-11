@@ -28,8 +28,13 @@
 | 依赖 | 状态 |
 |---|---|
 | venus 设备内存分配 | ✅ 已通（`vkAllocateMemory` 三种类型全部成功） |
-| venus 内存映射 | ❌ 映射建立但底层无 backing，写入即 fault，会打死 guest |
-| venus 出帧率 | ❌ 等上一项 |
+| venus 协议链路 | ✅ 已通（CREATE_BLOB / MAP_BLOB / SUBMIT_3D 全部正常） |
+| venus 内存映射 | ❌ 只有第一页有 backing（边界精确在 4096 字节） |
+| **根因** | ✅ **已定位**：宿主内核 `CONFIG_UDMABUF` 未开 |
+| 渲染器侧准备 | ✅ 已修：需 API≥30 编译才会编进 udmabuf 路径 |
+| venus 出帧率 | ❌ 等内核换好 |
+
+详见 xaga 仓库的 `gpu/FINDING-venus-needs-udmabuf.md`、`gpu/PLAN-enable-udmabuf.md`。
 
 **在映射问题修好之前，本仓库的 GPU 部分无法验证。**
 可以先做 CPU 侧的 TCG 基线，那部分不依赖 GPU。
