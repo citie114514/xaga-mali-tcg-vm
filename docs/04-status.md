@@ -13,11 +13,53 @@
 | 项 | 状态 |
 |---|---|
 | AtlasVM APK 逆向 | ✅ 完成，见 [`01-atlasvm-analysis.md`](01-atlasvm-analysis.md) |
+| AtlasVM 启动命令还原 | ✅ 完成（从 classes3.dex 挖出完整参数） |
+| AtlasVM GPU 架构还原 | ✅ 完成（三层工程，见 §3.6） |
 | 确定 Mali 上可行的 Vulkan 后端 | ✅ 厂商 Mali + dma_heap 导入式分配 |
 | 确定 TCG 性能天花板的大致量级 | 🟡 只有群内说法（8% → 10%+，理论 60%），未自测 |
 | 打包形态设计 | ⬜ 未开始 |
 | TCG 基线数字 | ⬜ 未开始 |
 | 一键启动脚本 | ⬜ 未开始 |
+
+---
+
+## 路线选型：vmvga 还是 venus（2026-12-11 新增）
+
+挖穿 AtlasVM 的 GPU 架构后，出现了两条可选路线。这是目前最重要的决策点。
+
+| 维度 | vmvga + 宿主 DXVK（AtlasVM 路线） | venus + guest Vulkan（我们原计划） |
+|---|---|---|
+| DXVK 跑在哪 | 宿主（Android 侧，glibc） | guest（Windows） |
+| 呈现通道 | vmvga 2D | virtio-gpu blob |
+| 需要 udmabuf | **否** | 是 |
+| 需要 guest Vulkan 驱动 | **否** | 是 |
+| 需要换内核 | **否** | 是（CONFIG_UDMABUF） |
+| Vulkan 后端 | Turnip（骁龙专属） | 厂商 Mali |
+| **Mali 可用性** | ❌ 需换后端 | ✅ |
+
+### vmvga 路线的障碍
+
+AtlasVM 的宿主侧 DXVK 是 **glibc**，而 Mali 的 Vulkan 驱动是 **bionic**。
+两者 ABI 不通，不能直接链接。
+
+**三条可能的解法**：
+
+1. **libhybris 桥接** —— MaliBridge / Mavk 用的就是这条。
+   在 glibc 进程里加载 bionic 的 `libGLES_mali.so`。
+   有现成实现可参考，但集成工作量大。
+2. **宿主侧自己实现 Vulkan** —— 不现实。
+3. **放弃 vmvga，走 venus** —— 就是原计划，需要解决 udmabuf。
+
+### 当前倾向
+
+**保持 venus 路线**，理由：
+
+- 内核侧的障碍已经收敛到单一问题（`CONFIG_UDMABUF`），且找到了低风险解法（模块）
+- vmvga 路线虽然架构简单，但 libhybris 桥接是全新的不确定性
+- 已经积累的 venus 成果（设备枚举、内存分配、blob 协议全通）不会白费
+
+**但如果 udmabuf 模块路线失败**，vmvga + libhybris 是明确的备选，
+且 AtlasVM 的实现细节（三层架构）已经摸清，不是从零开始。
 
 ---
 
