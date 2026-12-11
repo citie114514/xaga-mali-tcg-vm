@@ -40,6 +40,39 @@
 
 ---
 
+## 2.5 AtlasVM 的实际配置（已知基线，2026-12-11）
+
+从 DEX 还原出的真实参数（详见 [`01-atlasvm-analysis.md`](01-atlasvm-analysis.md) §3.4）：
+
+```
+-accel tcg,thread=multi,split-wx=off,tlb-initial-entries=1024
+-cpu   Skylake-Client
+-smp   6,cores=6,threads=1,sockets=1
+-m     1024
+```
+
+**这是一条已经验证过「能跑起来」的基线**，比从零试参数高效得多。
+
+### 值得注意的三个选择
+
+| 选择 | AtlasVM 的值 | 为什么值得关注 |
+|---|---|---|
+| `split-wx` | **off** | 安全上 on 更好，性能上 off 可能更快（少一次内存映射切换）。AtlasVM 选了 off |
+| `tlb-initial-entries` | **1024** | 默认通常更小，加大能减少 TLB 未命中 |
+| `-cpu` | **Skylake-Client** | 不用 `max`、不用 `qemu64`，选具体型号 |
+
+### 我们的实测应该从这条基线开始
+
+不要从默认参数开始试，而是：
+
+1. 先跑一次 AtlasVM 的这套参数，拿基线数字
+2. 然后逐项改动，看每一项的增量
+3. 只保留有正向收益的改动
+
+这样每一步都有对照，不是盲试。
+
+---
+
 ## 3. 值得试的 QEMU 开关（待逐项实测）
 
 按预期收益排序。**每项都要单独测，不要一次改一堆。**
@@ -53,6 +86,11 @@
 ARM 上 MTTCG 是默认，但**显式写出来**能避免不同版本行为差异。
 `thread=single` 用于对照。
 
+**AtlasVM 用的是 `thread=multi`。** 可以先沿用，再测 `single` 看差多少。
+
+⚠️ 已知限制（QEMU 二进制里的报错文本）：
+`No MTTCG when icount is enabled` —— **`-icount` 与 `thread=multi` 互斥**。
+
 ### 3.2 翻译缓存大小
 
 ```sh
@@ -62,14 +100,40 @@ ARM 上 MTTCG 是默认，但**显式写出来**能避免不同版本行为差�
 TB 缓存越大，重复翻译越少。代价是内存。
 **建议梯度实测：32 / 128 / 256 / 512 / 1024。**
 
-### 3.3 指令集裁剪
+**AtlasVM 的 UI 里有 `tbSizeMiB` 这个可调项**（从 DEX 字符串池提取到），
+说明他们认为这一项值得让用户调 —— 优先级高。
+
+⚠️ 注意区分两个不同的东西：
+- `tb-size` —— 翻译缓存（TB = translation block）
+- `tlb-initial-entries` —— TLB 条目数（地址翻译缓存）
+
+**AtlasVM 把 `tlb-initial-entries` 设成了 1024**，这是另一项独立调优。
+
+### 3.3 CPU 型号
 
 ```sh
--cpu max              # 或 -cpu cortex-a72 等固定型号
+-cpu Skylake-Client   # AtlasVM 的选择
+-cpu max              # 对照
+-cpu qemu64           # 对照
 ```
 
 `-cpu max` 暴露全部特性，可能让 guest 走更慢的代码路径；
-固定一个保守型号有时反而更快。**两个方向都要测。**
+固定一个具体型号有时反而更快。
+
+**AtlasVM 选的是 `Skylake-Client`**，不是 `max`。
+这印证了「具体型号可能比 max 快」的猜测 —— 但仍需实测对比三个选项。
+
+### 3.3b split-wx
+
+```sh
+-accel tcg,split-wx=off    # AtlasVM 的选择
+-accel tcg,split-wx=on     # 更安全，可能更慢
+```
+
+`split-wx` 把可写页和可执行页分开（W^X），更安全但可能有性能代价。
+
+**AtlasVM 选了 `off`。** 这是安全与性能的权衡，
+我们复现时可以先跟随，但要知道这个取舍。
 
 ### 3.4 内存后端
 
