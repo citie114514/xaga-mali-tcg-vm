@@ -98,6 +98,91 @@ strings atlas_qemu-launcher | grep -E "qemu|execv|TARGET"
 
 ---
 
+## 3.4 完整启动命令（从 DEX 还原，2026-12-11）
+
+`qemu-launcher` **不是参数包装器**，它只是一个 glibc 动态加载器壳：
+
+```
+qemu-system-x86_64
+QEMU_LAUNCH_TARGET
+/proc/self/exe
+%s/lib/ld-linux-aarch64.so.1
+--library-path
+qemu-launcher: execv %s failed
+```
+
+作用仅是用自带的 `ld-linux-aarch64.so.1` + `--library-path` 加载真正的 QEMU。
+**真正的 QEMU 参数在 APK 的 Kotlin 代码里**（`classes3.dex`）。
+
+### 还原出的完整命令
+
+```
+-name    AtlasVM-QEMU
+-machine asus-z170-a,vmport=on,usb=on
+-device  host-battery
+-cpu     Skylake-Client
+-m       1024
+-smp     6,cores=6,threads=1,sockets=1
+-accel   tcg,thread=multi,split-wx=off,tlb-initial-entries=1024
+-audiodev dbus,id=audio0,out.frequency=48000,out.channels=2,out.format=s16,nsamples=480
+-device  intel-hda
+-device  hda-output,audiodev=audio0
+-vga     none
+-device  nvidia-gtx-1060,vgamem_mb=128,dxvk=on
+```
+
+### 逐项解读
+
+| 参数 | 值 | 说明 |
+|---|---|---|
+| `-accel` | `tcg,thread=multi,split-wx=off,tlb-initial-entries=1024` | MTTCG 开、**split-wx 关**、TLB 初始条目 1024 |
+| `-cpu` | `Skylake-Client` | **不是 `max`，也不是 `qemu64`** —— 选了具体现代型号 |
+| `-smp` | `6,cores=6,threads=1,sockets=1` | 6 核不超线程（8 核手机留 2 核给宿主） |
+| `-m` | `1024` | 1 GB（可调） |
+| `-vga` | `none` | 不用标准 VGA，改用自造设备 |
+| `-device` | `nvidia-gtx-1060,vgamem_mb=128,dxvk=on` | **自造设备名** |
+
+### 两个自造标识（标准 QEMU 不认）
+
+| 名称 | 用途 |
+|---|---|
+| `asus-z170-a` | 自造 machine 名 |
+| `nvidia-gtx-1060` | 自造 VGA 设备名，带 `dxvk=on` 属性 |
+
+说明 AtlasVM 给 QEMU 打过补丁，注册了这些伪设备。
+**用途推测**：D3D 应用常按显卡名做兼容性判断，用一个真实存在的型号名
+可以绕过某些检测。
+
+**复现时的两个选择**：
+
+1. 补 QEMU 源码，注册同名设备（工作量大）
+2. 换标准设备名，如 `-device virtio-vga-gl` / `-vga none -device VGA`
+
+### 其他确定信息
+
+```
+监控端口：tcp:127.0.0.1:4444（server,nowait）
+机型候选：
+  Standard PC (Q35 + ICH9, 2009)
+  Standard PC (i440FX + PIIX, 1996) (default)
+音频：D-Bus 走 Android 侧
+```
+
+### 可调参数名（UI 上暴露的）
+
+从 DEX 字符串池里提取到的字段名：
+
+```
+tbSizeMiB        splitWx          threads
+tlbInitialEntries  vramMiB        vgamem_mb
+cores            sockets          dxvk
+memory-type      nsamples         serial / speed
+```
+
+说明这些不是硬编码，UI 上都可调。
+
+---
+
 ## 3.5 QEMU 二进制实测：TCG 调优开关全都在
 
 从 `atlas_qemu-system-x86_64` 的字符串里直接确认可用的 TCG 相关开关：
