@@ -86,18 +86,68 @@ GPU 这一段与 KVM 路线**完全共用**，实现和踩坑记录都在
 
 ---
 
+## 开箱即用：四步流程
+
+```
+① 探测设备  →  ② 准备运行时  →  ③ 准备磁盘  →  ④ 一键启动
+   detect-device.sh              手动或脚本      run-vm.sh
+```
+
+```sh
+# ① 探测（只读，不改任何东西）
+adb push scripts/detect-device.sh /data/local/tmp/
+adb shell sh /data/local/tmp/detect-device.sh
+
+# ④ 启动（自动读探测结果决定参数）
+adb push scripts/run-vm.sh /data/local/tmp/
+adb shell su -c 'sh /data/local/tmp/run-vm.sh'
+```
+
+**核心是自动降级** —— 用户不需要懂 QEMU 参数：
+
+| 设备能力 | 自动选择 |
+|---|---|
+| 有 `/dev/kvm` + root | KVM 硬件加速 |
+| 否则 | TCG（用 AtlasVM 验证过的参数） |
+| 有 `/dev/udmabuf` + dma_heap | venus（Vulkan 直通） |
+| 只有厂商 Vulkan 驱动 | gl（OpenGL 加速） |
+| 都没有 | none（软件渲染） |
+
+完整说明见 [`docs/05-quickstart.md`](docs/05-quickstart.md)。
+
+---
+
 ## 目录
 
 ```
 docs/
-├── 01-atlasvm-analysis.md    AtlasVM APK 逆向结论（含完整启动命令）
+├── 01-atlasvm-analysis.md    AtlasVM APK 逆向结论（含完整启动命令与 GPU 架构）
 ├── 02-tcg-tuning.md          TCG 性能调优清单与实测记录
 ├── 03-gpu-path.md            GPU 链路（复用 xaga 的 venus + dma_heap 栈）
-└── 04-status.md              进度与待办（诚实版）
+├── 04-status.md              进度与待办（含路线选型分析）
+└── 05-quickstart.md          开箱即用四步流程
 
 scripts/
+├── detect-device.sh          探测设备能力，输出 device-cap.txt
+├── run-vm.sh                 一键启动（读探测结果自动选参数）
 └── atlasvm-baseline.sh       复现 AtlasVM 的 TCG 参数作为调优基线
 ```
+
+---
+
+## 当前状态（诚实版）
+
+| 项 | 状态 |
+|---|---|
+| AtlasVM 逆向（启动命令 / GPU 架构） | ✅ 完成 |
+| TCG 参数基线 | ✅ 已有可执行脚本 |
+| 设备探测脚本 | ✅ 已写，**待真机验证** |
+| 一键启动脚本 | ✅ 已写，**待真机验证** |
+| 运行时自动化部署 | ⬜ 未做 |
+| APK 打包 | ⬜ 未做（本机缺 Android SDK + Gradle） |
+
+**所有脚本都通过了语法检查，但都还没在真机上跑过。**
+这是当前最大的不确定性。
 
 ---
 
