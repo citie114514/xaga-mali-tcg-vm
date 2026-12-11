@@ -244,6 +244,124 @@ Skylake-Server-Xeon-Gold-6132
 
 ---
 
+## 3.6 GPU 加速架构：vmvga + 宿主侧 DXVK（2026-12-11 挖到）
+
+之前只看到 `-device nvidia-gtx-1060,vgamem_mb=128,dxvk=on` 这一行，
+以为只是「换个设备名绕过检测」。实际挖下去发现是**三层完整工程**。
+
+### 3.6.1 第一层：真实显卡 BIOS 镜像
+
+QEMU 二进制里带的 vgabios 文件列表：
+
+```
+vgabios-nvidia-gtx-560-ti.bin
+vgabios-nvidia-gtx-750-ti.bin
+vgabios-nvidia-gtx-960.bin
+vgabios-nvidia-gtx-1060.bin      ← 实际使用的
+vgabios-nvidia-gtx-1070.bin
+vgabios-amd-radeon-9500.bin
+vgabios-amd-radeon-x800-xt.bin
+```
+
+**这些是真实的显卡 BIOS 二进制**，不是改个字符串。
+
+guest 里的 Windows 通过读 VGA BIOS 识别显卡型号 —— 有真 BIOS，
+识别出来才是「真的」GTX 1060，D3D 应用按显卡名做的兼容性判断才通得过。
+
+### 3.6.2 第二层：自写的 vmvga 2D 加速驱动
+
+从 QEMU 二进制里的源文件路径与日志标签还原：
+
+```
+../../qemu/hw/display/vmware_vga_dxvk.c
+../../qemu/hw/display/vmware_vga_dxvk_wsi.c
+```
+
+日志标签（说明实现范围）：
+
+| 标签 | 含义 |
+|---|---|
+| `VMVGA-2D-GB-UPDATE` | 2D 更新，分 `DIRECT-MOB` 与 `CPU-SHADOW` 两条路径 |
+| `VMVGA-2D-SCREEN-HANDOFF` | 屏幕交接，含 `coverage-check` / `frontend-wait` / `frontend-ready` |
+| `VMVGA-2D-MOB-SCANOUT` | mob（memory object）scanout 挂载 |
+| `VMVGA-BLIT-FAIL` | blit 失败，11 种原因（INVALID_ID / NO_OBJECT / TYPE_MISMATCH / INVALID_ROP / INVALID_BYPP / INVALID_DEST / INVALID_SOURCE / INCOMPATIBLE_DEPTH …） |
+| `VMVGA-OBJECT_BLIT` | 对象 blit |
+
+**这是一整套 VMware SVGA 2D 加速实现**，含 mob 管理、脏区跟踪、
+覆盖率检查、屏幕交接。工程量不小。
+
+### 3.6.3 第三层：DXVK headless WSI（最关键）
+
+```
+failed to allocate DXVK WSI ELF image
+qemu-vmvga-dxvk-wsi
+failed to seal DXVK WSI memfd
+failed to load DXVK WSI memfd: %s
+DXVK headless WSI cannot replace an already loaded %s
+DXVK headless WSI requires %s=%s, but it is already %s
+failed to allocate DXVK headless WSI state
+```
+
+**机制**：把 DXVK 的 WSI 编译成一个 ELF 镜像，放进 **memfd**，
+seal 后注入 guest 进程。
+
+关键词 **"headless WSI"** —— 不需要真实窗口系统，
+直接把 D3D9/11 的呈现重定向到 vmvga 的 framebuffer。
+
+### 3.6.4 DXVK 调用链
+
+从符号名还原：
+
+```
+DXVK_WSI_DRIVER             指定 WSI 驱动
+DXVK_FILTER_DEVICE_NAME     设备名过滤
+DXVK_FILTER_DEVICE_UUID
+DXVK_CONFIG / DXVK_CONFIG_FILE / DXVK_LOG_LEVEL
+
+Direct3DCreate9
+libdxvk_d3d9.so.0
+  → DXVK D3D9 interface has no CreateDevice entry point
+  → DXVK D3D9 device creation failed (HRESULT 0x%08x)
+
+libdxvk_d3d11.so.0          同一套机制也支持 D3D11
+```
+
+### 3.6.5 一个细节：安全探针
+
+```
+DXVK device filter environment variables are not supported by
+the VMVGA safe runtime probe
+
+DXVK_CONFIG device filtering is not supported by the VMVGA safe runtime probe
+```
+
+说明他们做了**安全探针**，防止 guest 里的程序通过环境变量探测
+或干扰渲染路径。这是防作弊/防干扰的设计。
+
+### 3.6.6 与 venus 路线的对比
+
+| 维度 | AtlasVM（vmvga） | 我们的（venus） |
+|---|---|---|
+| DXVK 跑在哪 | **宿主**（Android 侧） | guest（Windows） |
+| 呈现通道 | vmvga 2D | virtio-gpu blob |
+| 需要 udmabuf | **否** | 是 |
+| 需要 guest Vulkan 驱动 | **否** | 是 |
+| Vulkan 后端 | Turnip（骁龙专属） | 厂商 Mali |
+| Mali 可用 | ❌ | ✅ |
+
+**关键结论**：AtlasVM 完全绕开了 venus / blob / udmabuf 这一整套，
+代价是绑定 Turnip。**这就是它在 Mali 上不能用的根本原因。**
+
+对我们的启示：
+
+- 如果目标是「通用 Mali + 开箱即用」，vmvga 路线在**架构上更简单**
+  （不需要 guest Vulkan、不需要 udmabuf）
+- 但需要把 Turnip 换成 Mali Vulkan —— 而 Mali 的 Vulkan 只能在
+  Android 侧用（bionic），宿主侧 DXVK 是 glibc，跨不过去
+- 除非走 Mavk/MaliBridge 那条 libhybris 路线（跨 ABI 桥接）
+
+---
+
 ## 4. 能抄的部分
 
 1. **打包形态**：APK 壳 + assets 里一个 zip，首启解压到私有目录。
