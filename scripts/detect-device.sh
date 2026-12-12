@@ -10,7 +10,8 @@
 #
 # 设计原则：只读，不改任何东西。
 
-OUT=/data/local/tmp/device-cap.txt
+SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || SELF_DIR=/data/local/tmp
+OUT="$SELF_DIR/device-cap.txt"
 : > "$OUT"
 
 say() { echo "$@" >> "$OUT"; }

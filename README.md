@@ -11,7 +11,7 @@
 
 ## 一句话现状
 
-**仓库刚起步，先记录已知情报和路线判断，代码还没写。**
+**脚本已可安装并已在真机验证；Windows 磁盘镜像尚未就绪。**
 
 已经确定的三件事：
 
@@ -20,6 +20,47 @@
    详见 [`docs/01-atlasvm-analysis.md`](docs/01-atlasvm-analysis.md)。
 3. **Mali 上真正验证过的 Vulkan + DXVK 是 MaliBridge / DroidDeck 那条路**
    —— Linux 容器 + Proton + DXVK → venus → **厂商 Mali Vulkan**，无 root。
+
+### 实机验证进度（2026-12-12）
+
+| 脚本 | 状态 |
+|---|---|
+| `scripts/install.sh` | 新增。PC 侧 adb 一键部署到 `/data/local/tmp/xaga-vm/`，支持 `--uninstall` |
+| `scripts/detect-device.sh` | ✅ **真机通过**（xagapro / 22041216UC / Android 15 / MT6895） |
+| `scripts/run-vm.sh` | ✅ **参数推导真机通过**；全链路启动待镜像就绪 |
+| `scripts/atlasvm-baseline.sh` | 语法通过，待真机 |
+
+真机实测输出（`detect-device.sh`）：
+
+```
+MODEL=22041216UC        DEVICE=xagapro          ANDROID=15
+HARDWARE=mt6895         KERNEL=5.10.247-android12-9-Pandora-26w08d   CORES=8
+MEM_TOTAL_MB=7499       HAS_MALI0=yes           HAS_KVM=yes   IS_ROOT=yes
+VULKAN_LIB=/vendor/lib64/egl/mt6895/libGLES_mali.so
+DMA_HEAPS=system system-uncached mtk_mm mtk_mm-uncached ...（15 个）
+HAS_UDMABUF=no          SELINUX=Enforcing
+RECOMMEND_ACCEL=kvm     RECOMMEND_GPU=gl-only
+```
+
+> 修过的四处静默错误（都会让建议算错）：`HAS_MALI0`/`HAS_KVM`/`HAS_UDMABUF`
+> 只写文件没赋 shell 变量；`su -c 'id -u'` 输出带换行导致 `[ "$x" = "0" ]` 永远不成立
+> → 有 root 也被判成 tcg。`run-vm.sh` 的磁盘查找还要用 `awk` 比较大小
+> （mksh 下 `[ n -gt 268435456 ]` 会失败）。
+
+### 安装
+
+```bash
+cd scripts
+./install.sh -s <设备序列号>          # 部署脚本 + 跑探测
+./install.sh -s <序列号> --with-qemu  # 顺带推 QEMU
+./install.sh -s <序列号> --uninstall  # 卸载（只删 /data/local/tmp/xaga-vm）
+```
+
+### 还缺什么
+
+**Windows 磁盘镜像**。没有镜像，`run-vm.sh` 会在「找不到磁盘镜像」处停下。
+镜像的构建方案（含 UUP 下载、驱动、QEMU 参数）在 KVM 仓库的
+[`gpu/WINDOWS-ARM64-PLAN.md`](https://github.com/citie114514/xaga-windows-arm64-kvm/blob/master/gpu/WINDOWS-ARM64-PLAN.md)。
 
 ---
 

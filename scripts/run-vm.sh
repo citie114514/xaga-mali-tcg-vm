@@ -18,9 +18,12 @@
 
 set -u
 
-CAP=/data/local/tmp/device-cap.txt
+# 自定位：脚本可能放在 /data/local/tmp/ 或 /data/local/tmp/xaga-vm/
+SELF_DIR=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || SELF_DIR=/data/local/tmp
+CAP="$SELF_DIR/device-cap.txt"
 D=/data/local/tmp
-V=$D/vm
+# VM_DIR 可用环境变量覆盖（镜像放在哪）
+V="${VM_DIR:-$SELF_DIR/vm}"
 
 # ---------- 读探测结果 ----------
 if [ ! -f "$CAP" ]; then
@@ -118,7 +121,8 @@ echo "磁盘: $DISK"
 
 # ---------- 找 QEMU ----------
 QEMU=""
-for p in "$D/qemu-a64/qemu-system-aarch64" \
+for p in "$SELF_DIR/qemu/qemu-system-aarch64" \
+         "$D/qemu-a64/qemu-system-aarch64" \
          "$D/qemu-x86/qemu-system-x86_64" \
          "$D/qemu/qemu-system-aarch64"; do
   [ -x "$p" ] && { QEMU="$p"; break; }
