@@ -33,7 +33,9 @@ kv MEM_TOTAL_MB "$MEM_TOTAL"
 
 sec "GPU 与 Vulkan"
 # Mali 设备节点
-if [ -e /dev/mali0 ]; then kv HAS_MALI0 yes; else kv HAS_MALI0 no; fi
+MALI0=no
+if [ -e /dev/mali0 ]; then MALI0=yes; fi
+kv HAS_MALI0 "$MALI0"
 
 # 厂商 Vulkan 库
 VK_LIB=""
@@ -71,26 +73,37 @@ else
 fi
 
 sec "KVM 支持"
+HAS_KVM=no
 if [ -e /dev/kvm ]; then
-  kv HAS_KVM yes
+  HAS_KVM=yes
   kv KVM_PERM "$(ls -l /dev/kvm 2>/dev/null | awk '{print $1}')"
-else
-  kv HAS_KVM no
 fi
+kv HAS_KVM "$HAS_KVM"
 
 sec "Root"
+HAS_SU=no
+SU_UID=""
 if command -v su >/dev/null 2>&1; then
-  kv HAS_SU yes
-  kv SU_TEST "$(su -c 'id -u' 2>/dev/null || echo fail)"
+  # su -c 的输出带换行/回车，必须剥掉再比较，否则永远不等于 0
+  SU_UID=$(su -c 'id -u' 2>/dev/null | tr -d ' \r\n')
+  [ -n "$SU_UID" ] && HAS_SU=yes
+fi
+kv HAS_SU "$HAS_SU"
+kv SU_UID "$SU_UID"
+# 真正的 root 判定：拿到 uid 0 才算，光有 su 命令不算
+if [ "$SU_UID" = "0" ]; then
+  kv IS_ROOT yes
 else
-  kv HAS_SU no
+  kv IS_ROOT no
 fi
 
 sec "SELinux"
 kv SELINUX "$(getenforce 2>/dev/null)"
 
 sec "udmabuf（venus blob 前提）"
-if [ -e /dev/udmabuf ]; then kv HAS_UDMABUF yes; else kv HAS_UDMABUF no; fi
+UDM=no
+[ -e /dev/udmabuf ] && UDM=yes
+kv HAS_UDMABUF "$UDM"
 if [ -r /proc/config.gz ]; then
   UD=$(zcat /proc/config.gz 2>/dev/null | grep -E "^CONFIG_UDMABUF=" | head -1)
   kv CONFIG_UDMABUF "$UD"
@@ -103,11 +116,11 @@ kv VIRTIO_MODULES "$VMOD"
 sec "结论"
 # 给出建议
 CAN_VM=no
-if [ -n "$VK_LIB" ] || [ "$HAS_MALI0" = yes ]; then CAN_VM=yes; fi
+if [ -n "$VK_LIB" ] || [ "$MALI0" = yes ]; then CAN_VM=yes; fi
 kv CAN_RUN_VM "$CAN_VM"
 
 if [ "$CAN_VM" = yes ]; then
-  if [ "$HAS_KVM" = yes ] && [ "$(su -c 'id -u' 2>/dev/null)" = "0" ]; then
+  if [ "$HAS_KVM" = yes ] && [ "$SU_UID" = "0" ]; then
     kv RECOMMEND_ACCEL "kvm"
   else
     kv RECOMMEND_ACCEL "tcg"

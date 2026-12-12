@@ -37,7 +37,7 @@ MODEL=$(getcap MODEL)
 CORES_HW=$(getcap CORES)
 MEM_TOTAL=$(getcap MEM_TOTAL_MB)
 HAS_KVM=$(getcap HAS_KVM)
-HAS_SU=$(getcap HAS_SU)
+IS_ROOT=$(getcap IS_ROOT)
 HAS_UDMABUF=$(getcap HAS_UDMABUF)
 HEAP_CACHED=$(getcap HEAP_CACHED)
 HEAP_COHERENT=$(getcap HEAP_COHERENT)
@@ -70,7 +70,7 @@ fi
 
 # 加速方式
 if [ -z "${VM_ACCEL:-}" ] || [ "$VM_ACCEL" = "auto" ]; then
-  if [ "$HAS_KVM" = "yes" ] && [ "$HAS_SU" = "yes" ]; then
+  if [ "$HAS_KVM" = "yes" ] && [ "$IS_ROOT" = "yes" ]; then
     VM_ACCEL=kvm
   else
     VM_ACCEL=tcg
@@ -99,13 +99,18 @@ echo ""
 # ---------- 磁盘 ----------
 DISK="${VM_DISK:-}"
 if [ -z "$DISK" ]; then
-  # 自动找
-  for p in "$V"/*.raw "$V"/*.img "$D"/*.raw "$D"/*.img; do
-    [ -f "$p" ] && { DISK="$p"; break; }
+  # 自动找：只认大文件（>256MB），避免把 seed.img / vars 这类小盘当系统盘。
+  # 注意：mksh 下 [ "$sz" -gt N ] 对超大数字会失败，统一用 awk 比较。
+  for p in "$V"/*.raw "$V"/*.img "$V"/*.qcow2 "$D"/*.raw "$D"/*.img; do
+    [ -f "$p" ] || continue
+    sz=$(wc -c < "$p" 2>/dev/null | tr -d ' ')
+    [ -z "$sz" ] && continue
+    big=$(echo "$sz" | awk '{print ($1 > 268435456) ? "yes" : "no"}')
+    [ "$big" = "yes" ] && { DISK="$p"; break; }
   done
 fi
 if [ -z "$DISK" ] || [ ! -f "$DISK" ]; then
-  echo "错误：找不到磁盘镜像"
+  echo "错误：找不到磁盘镜像（需要 >256MB）"
   echo "请指定 VM_DISK=/path/to/disk.raw"
   exit 1
 fi
